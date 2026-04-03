@@ -1,127 +1,238 @@
 # Qwen3-4B QLoRA ファインチューニング環境
 
-RTX 3060 Ti (8GB VRAM) 向けの QLoRA ファインチューニング環境です。
+RTX 3060 Ti（8GB VRAM）で動作する、用途別 LLM ファインチューニング環境です。
+SFT（教師あり学習）と DPO（好み学習）の両方に対応しています。
+
+---
+
+## 特徴
+
+- **QLoRA**: 4-bit 量子化 + LoRA アダプターによるメモリ効率の高い学習
+- **用途別モデル**: ES 添削・カスタマーサポート・要約・翻訳を別々のモデルとして学習
+- **DPO 対応**: SFT モデルをベースにした好み学習で出力品質を向上
+- **Gradio GUI**: ブラウザから簡単に推論できるインターフェース
+- **一括学習**: `train_all.py` で全モデルを順番に学習
+
+---
 
 ## 環境
 
 | 項目 | バージョン |
-|------|----------|
-| Python | 3.14 |
-| PyTorch | 2.11.0+cu128 |
+|------|-----------|
+| Python | 3.11+ |
+| PyTorch | 2.1.0+cu128 |
 | transformers | 5.4.0 |
 | peft | 0.18.1 |
 | trl | 0.29.1 |
 | bitsandbytes | 0.49.2 |
+| gradio | 6.x |
+
+```bash
+pip install torch transformers peft trl bitsandbytes gradio accelerate
+```
+
+---
 
 ## ファイル構成
 
 ```
 .
-├── config.yaml        # 学習設定 (ここを編集)
-├── train.py           # 学習スクリプト
-├── inference.py       # 推論スクリプト
-├── prepare_data.py    # データ変換ユーティリティ
-├── data/
-│   └── sample_data.jsonl  # サンプルデータ (5件)
-└── output/            # 学習済みモデルの保存先
+├── train.py                  # SFT 学習スクリプト
+├── train_dpo.py              # DPO 学習スクリプト
+├── train_all.py              # 全モデル一括学習
+├── merge_lora.py             # SFT LoRA をベースモデルにマージ（DPO前処理）
+├── generate_training_data.py # ES添削 学習データ生成（10,000件）
+├── generate_dpo_data.py      # DPO ペアデータ生成（750件）
+├── inference.py              # CUI 推論
+├── prepare_data.py           # データ変換ユーティリティ
+├── app.py                    # Gradio GUI
+├── configs/
+│   ├── es_correction.yaml    # ES添削（SFT）
+│   ├── es_correction_dpo.yaml# ES添削（DPO）
+│   ├── customer_support.yaml # カスタマーサポート
+│   ├── summarization.yaml    # 要約
+│   └── translation_ja_en.yaml# 日→英 翻訳
+└── data/
+    ├── es_training_data.jsonl # ES添削 学習データ（10,000件）
+    ├── dpo/
+    │   ├── train.jsonl        # DPO 学習ペア（713件）
+    │   └── eval.jsonl         # DPO 評価ペア（37件）
+    ├── customer_support/
+    ├── summarization/
+    └── translation/
 ```
+
+---
 
 ## クイックスタート
 
-### 1. データ準備
-
-`data/train.jsonl` を以下の形式で作成します:
-
-```jsonl
-{"messages": [{"role": "user", "content": "質問"}, {"role": "assistant", "content": "回答"}]}
-```
-
-サンプルデータをそのまま使う場合は `config.yaml` の `train_file` を変更:
-```yaml
-data:
-  train_file: "./data/sample_data.jsonl"
-```
-
-### 2. 学習
+### 1. データ生成
 
 ```bash
-python train.py
-# または設定ファイルを指定
-python train.py --config config.yaml
+# ES添削 学習データ（10,000件）を生成
+python generate_training_data.py
+
+# DPO ペアデータ（750件）を生成
+python generate_dpo_data.py
 ```
 
-### 3. 推論テスト
+### 2. SFT 学習
+
+**単一モデルを学習する場合**
+```bash
+python train.py --config configs/es_correction.yaml
+```
+
+**全モデルを一括学習する場合**
+```bash
+python train_all.py
+```
+
+学習済みのモデルは自動的にスキップされます。強制的に再学習する場合:
+```bash
+python train_all.py --retrain
+```
+
+### 3. DPO 学習（ES添削モデルの精度向上）
+
+DPO 学習は SFT 完了後に行います。
 
 ```bash
-# 対話モード
-python inference.py --model ./output/final
+# ① SFT の LoRA をベースモデルにマージ
+python merge_lora.py
 
-# 1回だけ実行
-python inference.py --model ./output/final --prompt "Pythonでリストをソートする方法を教えてください"
+# ② DPO 学習
+python train_dpo.py --config configs/es_correction_dpo.yaml
 ```
 
-## データ変換
+`train_all.py` は DPO も含めた学習計画を自動で表示・実行します。
 
-### CSV から変換
+### 4. Gradio GUI で利用
+
 ```bash
-python prepare_data.py convert --input mydata.csv --output data/train.jsonl --format csv
+python app.py
 ```
 
-### JSON/JSONL から変換
-```bash
-python prepare_data.py convert --input mydata.json --output data/train.jsonl --format json
+ブラウザが自動で開きます。モデル・最大トークン数・応募企業・業界・設問・字数制限を指定してES添削が行えます。
+
+---
+
+## 学習の流れ（ES添削モデル）
+
+```
+Qwen3-4B（ベース）
+    ↓ SFT（10,000件）
+output/es_correction/          ← LoRA アダプター
+    ↓ merge_lora.py
+output/es_correction_merged/   ← マージ済みモデル（完全な重み）
+    ↓ DPO（750ペア）
+output/es_correction_dpo/      ← DPO 済み LoRA アダプター
 ```
 
-### train/val 分割
-```bash
-python prepare_data.py split --input data/train.jsonl --val_ratio 0.1
-```
+---
 
-### データ検証
-```bash
-python prepare_data.py validate --input data/train.jsonl
-```
+## 学習設定のカスタマイズ
 
-## 設定カスタマイズ (`config.yaml`)
+各 `configs/*.yaml` を編集します。
 
-### VRAM 節約 (OOM が出る場合)
+### VRAM 削減（OOM が出る場合）
+
 ```yaml
 lora:
-  r: 8              # 16 → 8 に下げる
+  r: 8                          # 16 → 8
 training:
-  max_seq_length: 1024  # 2048 → 1024 に下げる
-  per_device_train_batch_size: 1  # そのまま
-  gradient_accumulation_steps: 16  # 8 → 16 に増やす
+  max_length: 512               # 1024 → 512
+  gradient_accumulation_steps: 16  # 8 → 16
 ```
 
-### 学習精度向上
+### 精度向上
+
 ```yaml
 lora:
-  r: 32             # ランクを上げる
+  r: 32
   lora_alpha: 64
 training:
   num_train_epochs: 5
-  learning_rate: 1.0e-4  # 少し下げる
+  learning_rate: 1.0e-4
 ```
 
-## データ形式リファレンス
+### DPO 設定（`es_correction_dpo.yaml`）
 
-### ChatML 形式 (推奨)
-```json
+```yaml
+dpo:
+  beta: 0.1     # 小さいほど SFT モデルから離れにくい（保守的）
+  learning_rate: 5.0e-6  # SFT より低い学習率を推奨
+```
+
+---
+
+## データ形式
+
+### SFT データ（ChatML 形式）
+
+```jsonl
 {
   "messages": [
     {"role": "system", "content": "システムプロンプト"},
-    {"role": "user", "content": "ユーザーの入力"},
-    {"role": "assistant", "content": "モデルの回答"}
+    {"role": "user", "content": "以下のエントリーシートを添削してください。\n\n【応募企業】〇〇株式会社\n..."},
+    {"role": "assistant", "content": "【添削済み文章】\n..."}
   ]
 }
 ```
 
-### Alpaca 形式 (config.yaml で format: alpaca に変更)
-```json
+### DPO データ（chosen/rejected 形式）
+
+```jsonl
 {
-  "instruction": "タスクの説明",
-  "input": "追加入力 (省略可)",
-  "output": "期待される出力"
+  "prompt": [
+    {"role": "system", "content": "..."},
+    {"role": "user", "content": "..."}
+  ],
+  "chosen": [{"role": "assistant", "content": "優れた回答"}],
+  "rejected": [{"role": "assistant", "content": "劣った回答"}]
 }
 ```
+
+DPO の rejected パターン（5種類）:
+- `no_format`: 出力形式なし
+- `advice_only`: 添削文なし・アドバイスのみ
+- `vague_numbers`: 数値が曖昧
+- `no_company_connection`: 企業との接続なし
+- `generic`: 汎用的で個性のない回答
+
+---
+
+## 推論（CUI）
+
+```bash
+# 対話モード
+python inference.py --model ./output/es_correction/final
+
+# 1回実行
+python inference.py --model ./output/es_correction/final \
+  --prompt "自己PRを添削してください：私は..."
+```
+
+---
+
+## ハードウェア要件
+
+| 項目 | 推奨 |
+|------|------|
+| GPU VRAM | 8GB 以上（RTX 3060 Ti で動作確認済み） |
+| RAM | 16GB 以上 |
+| ストレージ | 学習済みモデル 1つあたり約 2-9GB |
+
+> **Note**: `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` は Linux 環境でのみ有効です。Windows では設定不要です。
+
+---
+
+## モデル一覧
+
+| config | 用途 | 学習データ |
+|--------|------|-----------|
+| `es_correction.yaml` | ES添削（SFT） | 10,000件 |
+| `es_correction_dpo.yaml` | ES添削（DPO） | 750ペア |
+| `customer_support.yaml` | カスタマーサポート | - |
+| `summarization.yaml` | 文書要約 | - |
+| `translation_ja_en.yaml` | 日→英 翻訳 | - |
