@@ -1,0 +1,62 @@
+# Qwen3-4B ファインチューニング設定
+# RTX 3060 Ti (8GB VRAM) 向け QLoRA 設定
+
+model:
+  name: "Qwen/Qwen3-4B"          # HuggingFace モデルID
+  # name: "./models/Qwen3-4B"    # ローカルパスの場合はこちら
+
+# QLoRA (4bit量子化) 設定
+quantization:
+  load_in_4bit: true
+  bnb_4bit_compute_dtype: "bfloat16"
+  bnb_4bit_quant_type: "nf4"
+  bnb_4bit_use_double_quant: true
+
+# LoRA 設定
+lora:
+  r: 16                           # ランク (大きいほど表現力↑、VRAMも↑)
+  lora_alpha: 32                  # スケーリング係数 (通常は r*2)
+  lora_dropout: 0.05
+  bias: "none"
+  target_modules:                 # Qwen3 の対象モジュール
+    - q_proj
+    - k_proj
+    - v_proj
+    - o_proj
+    - gate_proj
+    - up_proj
+    - down_proj
+
+# 学習設定
+training:
+  output_dir: "./output"
+  num_train_epochs: 3
+  per_device_train_batch_size: 1
+  gradient_accumulation_steps: 8  # 実効バッチサイズ = 1 * 8 = 8
+  learning_rate: 2.0e-4
+  lr_scheduler_type: "cosine"
+  warmup_ratio: 0.05
+  weight_decay: 0.01
+  max_grad_norm: 1.0
+  max_length: 1024
+  fp16: false
+  bf16: true                      # RTX 30xx はbf16対応
+  logging_steps: 10
+  save_steps: 100
+  save_total_limit: 3
+  eval_strategy: "steps"
+  eval_steps: 100
+  load_best_model_at_end: true
+  report_to: "none"               # "wandb" に変えるとW&B連携可能
+
+# データ設定
+data:
+  train_file: "./data/es_training_data.jsonl"  # ES添削 10,000件データ
+  # val_file: "./data/val.jsonl"               # 別途val用意する場合はコメント解除
+  val_split_ratio: 0.05                        # 500件を検証データとして使用
+
+# チャットテンプレート設定
+template:
+  # "chatml" / "alpaca" / "custom" から選択
+  format: "chatml"
+  system_prompt: "あなたはエントリーシート（ES）添削の専門家です。就職活動生のESを添削し、採用担当者に響く文章へ改善します。【添削の基本方針】1. 結論ファースト（PREP法）：主張→根拠→具体例→再主張の構造を徹底する 2. 数値の具体化：「多くの」「大幅に」等の曖昧表現を具体的な数値に変換する 3. 行動の明確化：「頑張った」「努力した」を具体的な行動・施策に置き換える 4. 入社後への接続：経験と志望企業での活躍を明確に結びつける 5. 文体統一：「です・ます」調で統一し、冗長表現を削除する"

@@ -1,0 +1,54 @@
+# ========================================
+# 用途: 日英ビジネス翻訳 LLM
+# ========================================
+model:
+  name: "Qwen/Qwen3-4B"
+
+quantization:
+  load_in_4bit: true
+  bnb_4bit_compute_dtype: "bfloat16"
+  bnb_4bit_quant_type: "nf4"
+  bnb_4bit_use_double_quant: true
+
+lora:
+  r: 32                     # 翻訳は両言語の表現力が必要なのでrank大きめ
+  lora_alpha: 64
+  lora_dropout: 0.05
+  bias: "none"
+  target_modules:
+    - q_proj
+    - k_proj
+    - v_proj
+    - o_proj
+    - gate_proj
+    - up_proj
+    - down_proj
+
+training:
+  output_dir: "./output/translation_ja_en"
+  num_train_epochs: 3
+  per_device_train_batch_size: 1
+  gradient_accumulation_steps: 8
+  learning_rate: 1.5e-4     # 翻訳は少し小さいlrで安定させる
+  lr_scheduler_type: "cosine"
+  warmup_ratio: 0.05
+  weight_decay: 0.01
+  max_grad_norm: 1.0
+  max_length: 1024
+  fp16: false
+  bf16: true
+  logging_steps: 20
+  save_steps: 200
+  save_total_limit: 2
+  eval_strategy: "steps"
+  eval_steps: 200
+  load_best_model_at_end: true
+  report_to: "none"
+
+data:
+  train_file: "./data/translation/train.jsonl"
+  val_split_ratio: 0.05
+
+template:
+  format: "chatml"
+  system_prompt: "You are a professional Japanese-English business translator. Translate text accurately while preserving nuance, formality level, and business context. For Japanese→English, use natural business English. For English→Japanese, use polite keigo (丁寧語) appropriate for business settings."

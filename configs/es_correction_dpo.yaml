@@ -1,0 +1,55 @@
+# ========================================
+# 用途: ES添削 DPO学習（SFTモデルを起点に好み学習）
+# ========================================
+model:
+  # SFTモデルをLoRAマージした完全な重み（merge_lora.pyで生成）
+  name: "./output/es_correction_merged"
+
+quantization:
+  load_in_4bit: true
+  bnb_4bit_compute_dtype: "bfloat16"
+  bnb_4bit_quant_type: "nf4"
+  bnb_4bit_use_double_quant: true
+
+lora:
+  r: 16
+  lora_alpha: 32
+  lora_dropout: 0.05
+  bias: "none"
+  target_modules:
+    - q_proj
+    - k_proj
+    - v_proj
+    - o_proj
+    - gate_proj
+    - up_proj
+    - down_proj
+
+dpo:
+  output_dir: "./output/es_correction_dpo"
+  beta: 0.1                          # DPO温度パラメータ（小さいほど保守的）
+  num_train_epochs: 2
+  per_device_train_batch_size: 1
+  gradient_accumulation_steps: 4
+  learning_rate: 5.0e-6              # SFTより低い学習率
+  lr_scheduler_type: "cosine"
+  warmup_ratio: 0.1
+  weight_decay: 0.01
+  max_grad_norm: 1.0
+  max_length: 1024
+  max_prompt_length: 512             # プロンプト部分の最大長
+  fp16: false
+  bf16: true
+  logging_steps: 10
+  save_steps: 100
+  save_total_limit: 2
+  eval_strategy: "steps"
+  eval_steps: 100
+  per_device_eval_batch_size: 1
+  eval_accumulation_steps: 1
+  load_best_model_at_end: true
+  report_to: "none"
+
+data:
+  train_file: "./data/dpo/train.jsonl"
+  eval_file:  "./data/dpo/eval.jsonl"
